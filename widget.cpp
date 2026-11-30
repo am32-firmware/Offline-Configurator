@@ -39,7 +39,7 @@ Widget::Widget(QWidget *parent)
   ui->setupUi(this);
   // ui->tabWidget->removeTab(4); // todo make these visible
   ui->tabWidget->removeTab(5);  // remove led tab for now
-  this->setWindowTitle("ESC Config Tool 1.99 - For firmware version 2.21 and higher");
+  this->setWindowTitle("ESC Config Tool 2.00 - For firmware version 2.21 and higher");
 
   serialInfoStuff();
 
