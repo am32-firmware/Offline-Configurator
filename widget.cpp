@@ -39,7 +39,7 @@ Widget::Widget(QWidget *parent)
   ui->setupUi(this);
   // ui->tabWidget->removeTab(4); // todo make these visible
   ui->tabWidget->removeTab(5);  // remove led tab for now
-  this->setWindowTitle("ESC Config Tool 1.99 - For firmware version 2.21 and higher");
+  this->setWindowTitle("ESC Config Tool 2.00 - For firmware version 2.21 and higher");
 
   serialInfoStuff();
 
@@ -881,18 +881,25 @@ void Widget::on_writeBinary_clicked() {
     return;
   }
 
-  if (eeprom_buffer->size() < 48) {
-    ui->escStatusLabel->setText("EEPROM state unavailable");
-    return;
-  }
-
-  QByteArray eeprom_out = eeprom_buffer->left(48);
-  eeprom_out[0] = 0x00;
   ui->escStatusLabel->setText("Preparing flash: preserving settings");
   ui->escStatusLabel->repaint();
   ui->progressBar->setFormat("%p%");
   ui->progressBar->setValue(0);
-  if (!writeEepromPreserving(0, eeprom_out)) {
+  // Read the connected ESC, not the UI cache: blank/old settings can cause
+  // connectMotor() to return before populating eeprom_buffer.
+  QByteArray savedEeprom;
+  if (!readEepromImage(savedEeprom)) {
+    ui->escStatusLabel->setText("Unable to read EEPROM before flashing");
+    return;
+  }
+  const uint8_t settingsVersion = (uint8_t)savedEeprom.at(1);
+  const uint8_t bootloaderVersion = (uint8_t)savedEeprom.at(2);
+  const bool needsDefaults = (uint8_t)savedEeprom.at(0) == 0xff ||
+                             settingsVersion == 0xff || settingsVersion < 3 ||
+                             bootloaderVersion == 0 || bootloaderVersion == 0xff;
+  QByteArray safetyEeprom = savedEeprom;
+  safetyEeprom[0] = 0x00;
+  if (!writeEepromImage(safetyEeprom)) {
     ui->escStatusLabel->setText("Unable to set safety bit");
     return;
   }
@@ -934,30 +941,23 @@ void Widget::on_writeBinary_clicked() {
     QApplication::processEvents();
   }
 
-  ui->escStatusLabel->setText("Restoring settings");
+  ui->escStatusLabel->setText(needsDefaults ? "Writing default settings"
+                                           : "Restoring settings");
   ui->escStatusLabel->repaint();
-  if ((eeprom_buffer->at(1) < (char)0x03) ||
-      (eeprom_buffer->at(2) == char(0x00))) {
-    if (!sendFirstEeprom(0)) {
-      ui->escStatusLabel_2->setText("EEPROM RESTORE FAILED");
-      return;
-    }
-    ui->escStatusLabel_2->setText("FLASH PROGRAMMED");
-    ui->progressBar->setValue(100);
-    resetESC();
+  if (needsDefaults) {
+    savedEeprom.replace(0, 48,
+                       QByteArray(reinterpret_cast<const char *>(air_starteeprom), 48));
+  }
+  savedEeprom[0] = 0x01;
+  if (!writeEepromImage(savedEeprom)) {
+    ui->escStatusLabel->setText("EEPROM RESTORE FAILED");
     return;
   }
-
-  QByteArray restored = eeprom_buffer->left(48);
-  restored[0] = 0x01;
-  if (!writeEepromPreserving(0, restored)) {
-    ui->escStatusLabel->setText("Unable to set safety bit");
-    return;
-  }
+  *eeprom_buffer = savedEeprom.left(48);
   ui->escStatusLabel->setText("WRITE EEPROM SUCCESSFUL");
   ui->escStatusLabel_2->setText("FLASH PROGRAMMED");
   ui->progressBar->setValue(100);
-  if (four_way->direct)
+  if (needsDefaults || four_way->direct)
     resetESC();
 }
 
@@ -1231,10 +1231,18 @@ bool Widget::connectMotor(uint8_t motor) {
 
   // return false;
   if ((input_buffer->at(0) == (char)0xFF)) {
-    QMessageBox::warning(  // no settings area found
-        this, tr("Application Name"),
-        tr("Boot bit set to 0xFF"));
-    return 0;
+    eeprom_buffer->clear();
+    ui->eepromFrame->setHidden(true);
+    ui->inputservoFrame->setHidden(true);
+    ui->flashFourwayFrame->setHidden(false);
+    ui->escStatusLabel->setText("Connected - Please flash firmware");
+    ui->escStatusLabel_2->setText("Connected - Please flash firmware");
+    QMessageBox::information(
+        this, tr("Blank ESC"),
+        tr("No firmware settings found. Select a firmware file under the Flash "
+           "tab and click Flash Firmware. Default settings will be written "
+           "after flashing completes."));
+    return false;
   }
   if ((input_buffer->at(0) == (char)0x01)) {
     if ((input_buffer->at(1) == (char)0xFF) ||

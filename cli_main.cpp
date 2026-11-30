@@ -574,6 +574,59 @@ static int cmdProtocolSelftest() {
   if (fw.addressLayoutUsable())
     return 1;
 
+  // G051 32K has its own layout; G051 64K shares the existing 0x35 code.
+  // Exercise both transports and switching back to the legacy 32K layout.
+  const uint8_t layoutCodes[] = {0x51, 0x35, 0x1f};
+  const uint16_t eepromOffsets[] = {0x7800, 0xf800, 0x7c00};
+  FourWayIF layout;
+  for (bool direct : {true, false}) {
+    for (int i = 0; i < 3; ++i) {
+      const uint16_t eeprom = eepromOffsets[i];
+      QByteArray info = QByteArray::fromHex("343731145106060130");
+      info[4] = (char)layoutCodes[i];
+      const QByteArray response = direct ? info
+          : QByteArray::fromHex("2e37") + info;
+      if (!layout.parseDeviceInfo(response, direct) ||
+          !layout.addressLayoutUsable() || layout.memory_divider_required_four ||
+          layout.eepromReadAddress() != eeprom ||
+          layout.eepromWriteAddress() != eeprom ||
+          layout.eepromChunkAddress(256) != eeprom + 256 ||
+          layout.filenameReadAddress() != eeprom - 32 ||
+          layout.tuneAddress() != eeprom + 48 ||
+          layout.applicationOffset() != 0x1000 ||
+          layout.applicationCapacity() != (uint32_t)eeprom - 0x1000 ||
+          !layout.firmwareImageFits(eeprom - 0x1000) ||
+          layout.firmwareImageFits(eeprom - 0x1000 + 1)) {
+        fprintf(stderr, "layout selftest failed: code=0x%02x direct=%d\n",
+                layoutCodes[i], (int)direct);
+        return 1;
+      }
+      // The v3 packed metadata must produce the same settings addresses.
+      info[7] = 3;
+      QByteArray block = QByteArray::fromHex("dae32559d963b84e") + info;
+      block.append((char)27);
+      block.append((char)0);
+      auto appendAddress = [&](uint16_t address) {
+        block.append((char)address);
+        block.append((char)(address >> 8));
+      };
+      appendAddress(0x1000);
+      appendAddress(eeprom - 32);
+      appendAddress(eeprom);
+      appendAddress(eeprom + 48);
+      if (!layout.parseDevinfoBlock(block) ||
+          layout.eepromReadAddress() != eeprom ||
+          layout.eepromWriteAddress() != eeprom ||
+          layout.eepromChunkAddress(256) != eeprom + 256 ||
+          layout.filenameReadAddress() != eeprom - 32 ||
+          layout.tuneAddress() != eeprom + 48 ||
+          layout.applicationCapacity() != (uint32_t)eeprom - 0x1000) {
+        fprintf(stderr, "v3 layout selftest failed: code=0x%02x\n", layoutCodes[i]);
+        return 1;
+      }
+    }
+  }
+
   QTemporaryFile validHex;
   if (!validHex.open())
     return 1;
