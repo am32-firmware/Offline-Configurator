@@ -297,7 +297,12 @@ bool FourWayIF::parseDeviceInfoAt(const QByteArray &data, int base) {
     memory_divider_required_four = false;
     eeprom_address = 0x7c00;  // eeprom address of 0x7c00 31kb
     firmware_start = 4096;
-  } else if (flashcode == 0x35) {
+  } else if (flashcode == 0x51) {
+    qInfo("G051ESC_32KB_2KB_PAGE");
+    memory_divider_required_four = false;
+    eeprom_address = 0x7800;  // final 2 KB erase page of 32 KB flash
+    firmware_start = 4096;
+  } else if (flashcode == 0x35) {  // includes G051_64K and G071_64K
     qInfo("F3ESC_2KB_PAGE");
     memory_divider_required_four = false;
     eeprom_address = 0xF800;  // eeprom address of 0xf800 62kb
