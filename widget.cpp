@@ -37,6 +37,13 @@ Widget::Widget(QWidget *parent)
       eeprom_buffer(new QByteArray),
       music_buffer(new QByteArray) {
   ui->setupUi(this);
+  QComboBox *signalBox = ui->signalComboBox;
+  for (int i = 0; i < signalBox->count(); ++i) {
+    signalBox->setItemData(i, i);
+  }
+  for (int channel = 1; channel <= 8; ++channel) {
+    signalBox->addItem(tr("CRSF Channel %1").arg(channel), 10 + channel);
+  }
   // ui->tabWidget->removeTab(4); // todo make these visible
   ui->tabWidget->removeTab(5);  // remove led tab for now
   this->setWindowTitle("ESC Config Tool 2.00 - For firmware version 2.21 and higher");
@@ -286,7 +293,14 @@ std::vector<EepromField> Widget::eepromFieldTable() {
     }
     f.push_back(sineMode);
 
-    EepromField signalType = makeComboBoxField(46, "signalType", 0, 4, ui->signalComboBox);
+    QComboBox *box = ui->signalComboBox;
+    EepromField signalType;
+    signalType.offset = 46;
+    signalType.name = "signalType";
+    signalType.minValue = 0;
+    signalType.maxValue = 18;
+    signalType.toUi = [box](uint8_t v) { box->setCurrentIndex(box->findData(v)); };
+    signalType.fromUi = [box]() -> uint8_t { return box->currentData().toUInt(); };
     signalType.versionGatedSkip = true;
     f.push_back(signalType);
   }
@@ -329,7 +343,8 @@ QByteArray Widget::buildBufferFromUi(const QByteArray &base) {
   for (const EepromField &field : eepromFieldTable()) {
     // Preserve unsupported settings rather than writing hidden control values.
     if ((field.offset == 13 && !firmwareAtLeast(base, 2, 21)) ||
-        (field.offset == 14 && !firmwareAtLeast(base, 2, 22))) {
+        (field.offset == 14 && !firmwareAtLeast(base, 2, 22)) ||
+        (field.offset == 46 && (base.at(1) == 0 || ui->signalComboBox->currentIndex() < 0))) {
       continue;
     }
     out[field.offset] = (char)field.fromUi();
